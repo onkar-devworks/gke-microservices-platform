@@ -1,0 +1,23 @@
+{{- range $name := list "api" "web" }}
+{{- $c := index $.Values $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "snip.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "snip.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+  annotations:
+    # Container-native load balancing: the GKE load balancer targets pod IPs
+    # through NEGs instead of hopping through node ports.
+    cloud.google.com/neg: '{"exposed_ports": {"{{ $c.port }}":{}}}'
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "snip.selector" (dict "root" $ "name" $name) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $c.port }}
+      targetPort: http
+{{- end }}

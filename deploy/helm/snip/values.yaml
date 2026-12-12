@@ -1,0 +1,99 @@
+# Default values target GKE. deploy/kind/values-kind.yaml overrides them for a
+# local cluster.
+
+image:
+  # Artifact Registry repo, e.g. us-central1-docker.pkg.dev/PROJECT/snip
+  registry: ""
+  tag: ""            # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+publicBaseURL: ""    # e.g. https://snip.example.com. Empty = derive from Host header.
+
+api:
+  replicas: 2
+  port: 8080
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits:   { memory: 128Mi }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 10, targetCPU: 70 }
+  pdb: { minAvailable: 1 }
+
+web:
+  replicas: 2
+  port: 8081
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits:   { memory: 96Mi }
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, targetCPU: 70 }
+  pdb: { minAvailable: 1 }
+
+worker:
+  replicas: 1
+  port: 9090
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits:   { memory: 128Mi }
+  autoscaling: { enabled: true, minReplicas: 1, maxReplicas: 4, targetCPU: 75 }
+  # The stream buffers events while a worker restarts, so a single worker may
+  # be evicted; minAvailable: 1 with one replica would block node drains.
+  pdb: { maxUnavailable: 1 }
+  # Cloud Storage bucket for daily snapshots. Access is granted to the worker's
+  # Kubernetes service account through Workload Identity (see infra/terraform).
+  exportBucket: ""
+  exportInterval: 15m
+
+serviceAccount:
+  # Extra annotations, only needed for the legacy GSA-impersonation flavour of
+  # Workload Identity. The Terraform here grants IAM to the KSA principal
+  # directly, so nothing is required by default.
+  annotations: {}
+
+redis:
+  # internal: run a single Redis pod in the namespace (dev / kind).
+  # external: point at Memorystore (host from Terraform output).
+  mode: internal
+  host: ""
+  port: 6379
+  # Name of an existing Secret with key "password" (Memorystore AUTH string).
+  existingSecret: ""
+  image: redis:8.2-alpine
+  persistence:
+    enabled: false
+    size: 1Gi
+    storageClass: ""
+
+gateway:
+  enabled: true
+  # gke-l7-global-external-managed on GKE, "eg" for Envoy Gateway on kind.
+  className: gke-l7-global-external-managed
+  hostname: ""
+  # Reserved global static IP name (Terraform output "ingress_ip_name").
+  staticIPName: ""
+  tls:
+    # Google-managed certificate name (Terraform output "ssl_certificate_name").
+    # Empty = HTTP only.
+    preSharedCert: ""
+
+gke:
+  # GKE-only CRDs. Disabled automatically when the API is not present.
+  healthCheckPolicy: true
+  # Google Cloud Managed Service for Prometheus scraping.
+  podMonitoring: true
+
+smokeTest:
+  image: curlimages/curl:8.17.0
+
+networkPolicy:
+  enabled: true
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile: { type: RuntimeDefault }
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: ["ALL"] }

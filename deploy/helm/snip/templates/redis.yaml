@@ -1,0 +1,80 @@
+{{- if eq .Values.redis.mode "internal" }}
+{{- $ctx := dict "root" . "name" "redis" }}
+# Single-replica Redis for dev and kind. Production on GKE uses Memorystore
+# (redis.mode=external), which Terraform can create.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "snip.fullname" . }}-redis
+  labels:
+    {{- include "snip.labels" . | nindent 4 }}
+    app.kubernetes.io/name: redis
+spec:
+  serviceName: {{ include "snip.fullname" . }}-redis
+  replicas: 1
+  selector:
+    matchLabels: {{- include "snip.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snip.podLabels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          args: ["--appendonly", "yes", "--save", "", "--dir", "/data"]
+          ports:
+            - { name: redis, containerPort: 6379 }
+          readinessProbe:
+            exec: { command: ["redis-cli", "ping"] }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: redis }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      {{- if not .Values.redis.persistence.enabled }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+  {{- if .Values.redis.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.redis.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.redis.persistence.size }}
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "snip.fullname" . }}-redis
+  labels:
+    {{- include "snip.labels" . | nindent 4 }}
+    app.kubernetes.io/name: redis
+spec:
+  selector: {{- include "snip.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: redis, port: 6379, targetPort: redis }
+{{- end }}

@@ -1,0 +1,21 @@
+{{- range $name := include "snip.components" . | fromJsonArray }}
+{{- $c := index $.Values $name }}
+---
+# Keeps at least one pod running during node upgrades and Spot preemption drains.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "snip.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "snip.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  {{- if hasKey $c.pdb "maxUnavailable" }}
+  maxUnavailable: {{ $c.pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $c.pdb.minAvailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "snip.selector" (dict "root" $ "name" $name) | nindent 6 }}
+{{- end }}

@@ -1,0 +1,47 @@
+{{- /* GKE-specific objects, rendered only when the CRDs exist (or when
+       rendering offline with --api-versions). */ -}}
+{{- if and .Values.gateway.enabled .Values.gke.healthCheckPolicy (.Capabilities.APIVersions.Has "networking.gke.io/v1/HealthCheckPolicy") }}
+{{- range $name := list "api" "web" }}
+---
+# Point the load balancer health check at /readyz instead of the default "/".
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: {{ include "snip.fullname" $ }}-{{ $name }}
+  labels: {{- include "snip.labels" $ | nindent 4 }}
+spec:
+  default:
+    checkIntervalSec: 10
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /readyz
+        port: {{ (index $.Values $name).port }}
+  targetRef:
+    group: ""
+    kind: Service
+    name: {{ include "snip.fullname" $ }}-{{ $name }}
+{{- end }}
+{{- end }}
+{{- if and .Values.gke.podMonitoring (.Capabilities.APIVersions.Has "monitoring.googleapis.com/v1/PodMonitoring") }}
+---
+# Google Cloud Managed Service for Prometheus scrapes /metrics from every
+# Snip pod; the metrics are queryable with PromQL in Cloud Monitoring.
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ include "snip.fullname" . }}
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchExpressions:
+      - { key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name }}] }
+      - { key: app.kubernetes.io/name, operator: In, values: [api, web, worker] }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+{{- end }}

@@ -1,0 +1,29 @@
+# Local 3-node cluster that mirrors the GKE layout closely enough to test the
+# Helm chart: 1 control plane + 2 workers so PDBs and topology spread matter.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: snip
+networking:
+  # Use Calico instead of kindnet so NetworkPolicies are enforced, like
+  # Dataplane V2 on GKE.
+  disableDefaultCNI: true
+  podSubnet: 192.168.0.0/16
+kubeadmConfigPatches:
+  # Only needed on hosts still running cgroup v1 (Kubernetes >= 1.35 refuses
+  # it by default). Harmless on cgroup v2 hosts.
+  - |
+    kind: KubeletConfiguration
+    failCgroupV1: false
+containerdConfigPatches:
+  # Only needed when the host itself is a restricted VM/container that does
+  # not allow lowering oom_score_adj (some CI sandboxes). Harmless elsewhere.
+  - |-
+    [plugins."io.containerd.grpc.v1.cri"]
+      restrict_oom_score_adj = true
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 8080
+  - role: worker
+  - role: worker

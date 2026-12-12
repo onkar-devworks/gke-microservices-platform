@@ -1,0 +1,20 @@
+# Overrides for the local kind cluster (deploy/kind/kind-config.yaml).
+image:
+  registry: ""          # images are side-loaded as snip-<svc>:<tag>
+  tag: local
+  pullPolicy: Never
+
+gateway:
+  className: eg         # Envoy Gateway
+  staticIPName: ""
+  tls:
+    preSharedCert: ""
+
+redis:
+  mode: internal
+
+# Small floors so the HPA demo shows scaling from 1 pod.
+api:
+  autoscaling: { enabled: true, minReplicas: 1, maxReplicas: 6, targetCPU: 50 }
+web:
+  autoscaling: { enabled: true, minReplicas: 1, maxReplicas: 4, targetCPU: 50 }

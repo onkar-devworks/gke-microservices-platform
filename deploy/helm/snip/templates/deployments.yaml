@@ -1,0 +1,104 @@
+{{- range $name := include "snip.components" . | fromJsonArray }}
+{{- $c := index $.Values $name }}
+{{- $ctx := dict "root" $ "name" $name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "snip.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "snip.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  {{- if not $c.autoscaling.enabled }}
+  replicas: {{ $c.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      {{- include "snip.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "snip.podLabels" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "snip.fullname" $ }}-{{ $name }}
+      # Workload Identity uses the GKE metadata server, not the KSA token, so
+      # no pod needs the Kubernetes API token mounted.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- toYaml $.Values.podSecurityContext | nindent 8 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "snip.selector" $ctx | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "snip.selector" $ctx | nindent 14 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "snip.image" $ctx }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $c.port }}
+          env:
+            - name: PORT
+              value: {{ $c.port | quote }}
+            - name: APP_VERSION
+              value: {{ include "snip.tag" $ | quote }}
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            {{- if ne $name "web" }}
+            - name: REDIS_ADDR
+              value: "{{ include "snip.redisHost" $ }}:{{ $.Values.redis.port }}"
+            {{- if $.Values.redis.existingSecret }}
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ $.Values.redis.existingSecret }}, key: password }
+            {{- end }}
+            {{- end }}
+            {{- if eq $name "web" }}
+            - name: API_URL
+              value: "http://{{ include "snip.fullname" $ }}-api:{{ $.Values.api.port }}"
+            - name: PUBLIC_BASE_URL
+              value: {{ $.Values.publicBaseURL | quote }}
+            {{- end }}
+            {{- if and (eq $name "worker") $c.exportBucket }}
+            - name: EXPORT_BUCKET
+              value: {{ $c.exportBucket | quote }}
+            - name: EXPORT_INTERVAL
+              value: {{ $c.exportInterval | quote }}
+            {{- end }}
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            # Give the load balancer time to stop sending traffic before the
+            # process starts draining (endpoint removal is asynchronous).
+            preStop:
+              sleep: { seconds: 5 }
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $.Values.securityContext | nindent 12 }}
+{{- end }}

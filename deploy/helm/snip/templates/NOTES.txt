@@ -1,0 +1,11 @@
+Snip {{ include "snip.tag" . }} is deployed to namespace {{ .Release.Namespace }}.
+
+  kubectl -n {{ .Release.Namespace }} get pods,hpa,gateway,httproute
+
+{{- if .Values.gateway.enabled }}
+Gateway address (can take a few minutes on GKE):
+  kubectl -n {{ .Release.Namespace }} get gateway {{ include "snip.fullname" . }} -o jsonpath='{.status.addresses[0].value}'
+{{- end }}
+
+Smoke test:
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}

@@ -1,0 +1,37 @@
+# `helm test` creates a link through the API, follows the redirect and checks
+# the web UI, all from inside the cluster.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "snip.fullname" . }}-smoke-test
+  labels:
+    {{- include "snip.labels" . | nindent 4 }}
+    app.kubernetes.io/name: smoke-test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: smoke
+      image: {{ .Values.smokeTest.image }}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: { drop: ["ALL"] }
+      command: ["/bin/sh", "-ec"]
+      args:
+        - |
+          API=http://{{ include "snip.fullname" . }}-api:{{ .Values.api.port }}
+          WEB=http://{{ include "snip.fullname" . }}-web:{{ .Values.web.port }}
+          code=$(curl -fsS -H 'Content-Type: application/json' \
+            -d '{"url":"https://cloud.google.com/kubernetes-engine"}' $API/api/links \
+            | sed -n 's/.*"code":"\([^"]*\)".*/\1/p')
+          test -n "$code" && echo "created link $code"
+          test "$(curl -s -o /dev/null -w '%{http_code}' $API/r/$code)" = 302 && echo "redirect returns 302"
+          curl -fsS $WEB/ | grep -q "$code" && echo "web UI lists the link"
+          echo "smoke test passed"

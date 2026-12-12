@@ -1,0 +1,137 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $full := include "snip.fullname" . }}
+{{- $sel := dict "root" . }}
+# Zero-trust baseline: deny all traffic to and from Snip pods, then allow only
+# the flows the architecture needs. Enforced by Dataplane V2 on GKE and by
+# Calico on kind.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-default-deny
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - ports: # DNS for everyone
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# web and api are reached through the Gateway (load balancer / Envoy) and by
+# the metrics scraper, so their HTTP ports are open.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-public-http
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name }}] }
+      - { key: app.kubernetes.io/name, operator: In, values: [api, web] }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: http }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-web-to-api
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "snip.selector" (dict "root" . "name" "web") | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {{- include "snip.selector" (dict "root" . "name" "api") | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: {{ .Values.api.port }} }
+---
+# api and worker talk to Redis; nothing else may.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-redis-clients
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name }}] }
+      - { key: app.kubernetes.io/name, operator: In, values: [api, worker] }
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - { protocol: TCP, port: {{ .Values.redis.port }} }
+      {{- if eq .Values.redis.mode "internal" }}
+      to:
+        - podSelector:
+            matchLabels: {{- include "snip.selector" (dict "root" . "name" "redis") | nindent 14 }}
+      {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-worker
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "snip.selector" (dict "root" . "name" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: # metrics scraping
+        - { protocol: TCP, port: http }
+  {{- if .Values.worker.exportBucket }}
+  egress:
+    # GKE metadata server (Workload Identity token exchange)
+    - to:
+        - ipBlock: { cidr: 169.254.169.254/32 }
+      ports:
+        - { protocol: TCP, port: 80 }
+        - { protocol: TCP, port: 988 }
+    # Cloud Storage API (via Private Google Access, no public IPs on nodes)
+    - ports:
+        - { protocol: TCP, port: 443 }
+  {{- end }}
+---
+# `helm test` pod may call api and web.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-smoke-test
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "snip.selector" (dict "root" . "name" "smoke-test") | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name }}] }
+              - { key: app.kubernetes.io/name, operator: In, values: [api, web] }
+{{- if eq .Values.redis.mode "internal" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-redis
+  labels: {{- include "snip.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "snip.selector" (dict "root" . "name" "redis") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name }}] }
+              - { key: app.kubernetes.io/name, operator: In, values: [api, worker] }
+      ports:
+        - { protocol: TCP, port: {{ .Values.redis.port }} }
+{{- end }}
+{{- end }}

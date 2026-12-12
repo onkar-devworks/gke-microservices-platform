@@ -1,0 +1,12 @@
+project_id = "my-gcp-project-id"
+
+# Your public IP (curl -s ifconfig.me) so kubectl can reach the API server.
+# CI does not need an entry: it uses the IAM-protected DNS endpoint.
+master_authorized_networks = [
+  { cidr_block = "203.0.113.10/32", display_name = "my-laptop" },
+]
+
+# Optional
+# domain             = "snip.example.com"
+# billing_account    = "000000-000000-000000"
+# enable_memorystore = false
